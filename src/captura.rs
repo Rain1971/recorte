@@ -162,6 +162,16 @@ pub fn copiar_portapapeles(png: &[u8]) {
     }
 }
 
+/// ¿Sigue la imagen en el portapapeles? Algunas aplicaciones que sincronizan el suyo
+/// (escritorios remotos, sobre todo) lo pisan al recuperar el foco.
+pub fn portapapeles_tiene_imagen() -> bool {
+    Command::new("wl-paste")
+        .arg("--list-types")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l.trim() == "image/png"))
+        .unwrap_or(true)
+}
+
 /// Guarda el PNG, opcionalmente lo copia y avisa
 pub fn entregar(png: &[u8], copiar: bool, w: i32, h: i32) {
     let ruta = nombre_archivo();

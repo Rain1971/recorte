@@ -592,17 +592,42 @@ fn ejecutar(est: &Rc<RefCell<Estado>>, acc: Accion) {
         }
         st.cerrando = true;
         st.confirmar_texto();
-        for w in st.app.windows() {
-            w.set_visible(false);
-        }
         (componer(&st), st.app.clone())
     };
+    // Ocultar con el estado ya liberado: al desaparecer, las ventanas emiten eventos
+    // (el puntero «sale») cuyos manejadores vuelven a pedirlo.
+    for w in app.windows() {
+        w.set_visible(false);
+    }
     // Deja que las ventanas desaparezcan antes de entregar
     glib::timeout_add_local_once(std::time::Duration::from_millis(40), move || {
-        if let Some((png, w, h)) = res {
-            captura::entregar(&png, copiar, w, h);
+        let Some((png, w, h)) = res else {
+            app.quit();
+            return;
+        };
+        captura::entregar(&png, copiar, w, h);
+        if !copiar {
+            app.quit();
+            return;
         }
+        // Vigila un momento el portapapeles: si otra aplicación lo pisa al recuperar
+        // el foco, se vuelve a copiar la captura.
+        vigilar_portapapeles(app, png, 0);
+    });
+}
+
+/// Comprueba a los 250, 600 y 1200 ms que la captura sigue en el portapapeles
+fn vigilar_portapapeles(app: gtk::Application, png: Vec<u8>, paso: usize) {
+    const ESPERAS: [u64; 3] = [250, 350, 600];
+    let Some(&ms) = ESPERAS.get(paso) else {
         app.quit();
+        return;
+    };
+    glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
+        if !captura::portapapeles_tiene_imagen() {
+            captura::copiar_portapapeles(&png);
+        }
+        vigilar_portapapeles(app, png, paso + 1);
     });
 }
 
@@ -1068,7 +1093,8 @@ fn main() -> glib::ExitCode {
             });
             let e = est.clone();
             mov.connect_leave(move |_| {
-                let mut st = e.borrow_mut();
+                // Al ocultar las ventanas llega un «leave» con el estado aún prestado
+                let Ok(mut st) = e.try_borrow_mut() else { return };
                 if st.arr.is_none() && st.ptr.map(|p| p.0) == Some(i) {
                     st.ptr = None;
                     st.hover = None;
